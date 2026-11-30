@@ -36,15 +36,30 @@ and patterns in the existing code-base.
 
 ### Running the tests locally
 Create a virtual environment, install the development dependencies and run the
-test project located in `tests/`:
+test project located in `tests/` from the repository root:
 
 ```sh
 python -m venv .venv  # or: uv venv --python 3.14 .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-cd tests
-PYTHONPATH=.. python manage.py test
+PYTHONPATH=. python tests/manage.py test tests
 ```
+
+The tests run against SQLite by default. To run them against PostgreSQL (e.g. to test
+`SELECT ... FOR UPDATE SKIP LOCKED`), install `psycopg[binary]` and set
+`FUTURE_TASKS_POSTGRES_URL=postgres://user:password@localhost:5432/future_tasks`.
+
+Coverage is measured across all processes (the tests start `process_future_tasks` as
+sub-processes), see `.coveragerc`:
+
+```sh
+PYTHONPATH=. coverage run tests/manage.py test tests
+coverage combine
+coverage report
+```
+
+During the tests, `django_future_tasks.utils.database_now` is replaced by the local clock
+(see `tests/core/runner.py`), so `time_machine` can be used.
 
 Run the linters with `pre-commit run --all-files`.

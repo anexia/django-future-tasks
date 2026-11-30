@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Named queues: `FutureTask` and `PeriodicFutureTask` have a new `queue` field (default: `"default"`).
+  Tasks created from a periodic future task inherit its queue.
+- `process_future_tasks --queues=default,queue1,...` processes the given queues (default: `default`), each in its
+  own worker sub-process with its own database connection. Crashed workers are restarted after 10 seconds.
+- Safe processing on multiple servers: tasks are claimed atomically (conditional update, plus
+  `SELECT ... FOR UPDATE SKIP LOCKED` where supported), so every task is executed at most once.
+- Heartbeat for running tasks (new `worker` and `heartbeat` fields on `FutureTask`): tasks of crashed workers are
+  marked as interrupted after 60 seconds without heartbeat.
 - Support for Django 5.2, 6.0 and 6.1.
 - Support for Python 3.14 and 3.15.
 
@@ -17,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Explicit `AppConfig` with `default_auto_field = "django.db.models.AutoField"`, so no new migration is
   generated with Django 6.0's `BigAutoField` default.
 - Use `CheckConstraint(condition=...)` instead of the removed `check=` argument.
+- Due tasks, heartbeats and periodic task population use the database clock instead of the local clock.
 
 ### Removed
 

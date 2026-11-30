@@ -54,6 +54,49 @@ def my_function(sender, instance, **kwargs):
 python manage.py process_future_tasks
 ```
 
+### Queues
+
+Every `FutureTask` (and `PeriodicFutureTask`) belongs to a named queue, given by its `queue` field. If no queue is
+set, the task is put on the queue `"default"`. Tasks created by a periodic future task are put on the queue of the
+periodic future task.
+
+```python
+FutureTask.objects.create(
+    task_id="my-task",
+    eta=timezone.now(),
+    type=settings.FUTURE_TASK_TYPE_ONE,
+    queue="emails",
+)
+```
+
+By default, `process_future_tasks` only processes the `default` queue. Use `--queues` to process other or multiple
+queues:
+
+```bash
+python manage.py process_future_tasks --queues=default,emails,reports
+```
+
+`process_future_tasks` starts a separate worker sub-process (with its own database connection) for every queue, so
+a long-running task only blocks the tasks of its own queue. Within a queue, tasks are still processed one after
+another, ordered by their ETA. If a worker process crashes, it is restarted after a cool-down time of 10 seconds.
+On `SIGINT` (CTRL+C) or `SIGTERM`, the workers are stopped and the command exits.
+
+### Running on multiple servers
+
+`process_future_tasks` can run on several servers at the same time, also for the same queues. Every task is executed
+**at most once**:
+
+* A worker claims a task with an atomic, conditional database update (`open` → `in_progress`) before executing it,
+  so only one worker can win a task. On databases supporting it (e.g. PostgreSQL), `SELECT ... FOR UPDATE SKIP LOCKED`
+  additionally lets concurrent workers skip tasks another worker is claiming.
+* While a task is executed, its worker refreshes the task's `heartbeat` every 10 seconds. If a worker (or its server)
+  crashes, the task stops getting heartbeats: after 60 seconds, the workers of the queue mark it as `interrupted`.
+  It is not executed again, and it never blocks the other tasks of the queue.
+* All timing decisions (whether a task is due, heartbeats, periodic task population) use the clock of the database
+  server, so clock differences between the servers do not matter.
+
+All servers must use the same database, which therefore cannot be SQLite.
+
 **Command for starting the periodic future task processing**
 ```bash
 python manage.py populate_periodic_future_tasks

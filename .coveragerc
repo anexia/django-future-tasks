@@ -1,0 +1,8 @@
+[run]
+source_pkgs = django_future_tasks
+# The tests start process_future_tasks as sub-process, which starts a worker process per queue.
+# Measure all of them: every process writes its own data file, merge them with `coverage combine`.
+parallel = true
+patch = subprocess
+concurrency = thread, multiprocessing
+sigterm = true

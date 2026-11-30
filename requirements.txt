@@ -2,7 +2,7 @@
 -e .
 
 # Development dependencies
-coverage>=7.6.2,<7.7
+coverage>=7.15.4,<7.17
 
 # Cron
 croniter>=3.0.3,<3.1

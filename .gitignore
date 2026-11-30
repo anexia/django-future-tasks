@@ -5,3 +5,7 @@ db.sqlite3
 build/*
 tests/static/*
 .venv/
+test_db.sqlite3
+.coverage
+.coverage.*
+coverage.xml
