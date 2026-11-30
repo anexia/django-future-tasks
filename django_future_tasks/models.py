@@ -159,7 +159,7 @@ class PeriodicFutureTask(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                check=Q(end_time__isnull=True)
+                condition=Q(end_time__isnull=True)
                 | Q(max_number_of_executions__isnull=True),
                 name="not_both_not_null",
             ),
