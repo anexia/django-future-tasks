@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   marked as interrupted after 60 seconds without heartbeat.
 - Maximal runtime per task (`max_runtime`, in seconds, also on `PeriodicFutureTask`): tasks exceeding it are
   killed and get the new status `timeout`.
+- `django.tasks` backend (Django 6.0+): `django_future_tasks.backends.FutureTaskBackend` stores tasks enqueued via
+  Django's task framework as future tasks, processed by `process_future_tasks`. Supports `run_after`, priorities,
+  async tasks, `takes_context`, retrieving results and an additional `max_runtime` option (`.using()`, and `@task`
+  on Django 6.1+).
+- New `FutureTask` fields `priority` (due tasks with a higher priority are processed first), `backend`,
+  `enqueued_at`, `started_at` and `finished_at`.
+- Errors recorded on tasks contain the exception class (`exception_class`).
 - Support for Django 5.2, 6.0 and 6.1.
 - Support for Python 3.14 and 3.15.
 

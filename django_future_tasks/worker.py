@@ -15,6 +15,7 @@ from django import db
 from django.db import router, transaction
 
 from django_future_tasks import utils
+from django_future_tasks.exceptions import TaskLost, exception_class_path
 from django_future_tasks.handlers import future_task_signal
 from django_future_tasks.models import FutureTask
 
@@ -29,6 +30,7 @@ HEARTBEAT_TIMEOUT = 60
 
 LOST_TASK_RESULT = {
     "exception": "The worker processing this task stopped sending heartbeats.",
+    "exception_class": exception_class_path(TaskLost),
     "args": [],
     "traceback": [],
 }
@@ -105,7 +107,7 @@ class FutureTaskWorker:
             queue=self.queue,
             eta__lte=now,
             status=FutureTask.FUTURE_TASK_STATUS_OPEN,
-        ).order_by("eta", "pk")
+        ).order_by("-priority", "eta", "pk")
 
     @staticmethod
     def _use_skip_locked(using):
@@ -150,6 +152,7 @@ class FutureTaskWorker:
                         status=FutureTask.FUTURE_TASK_STATUS_IN_PROGRESS,
                         worker=self.worker_id,
                         heartbeat=now,
+                        started_at=now,
                     )
                 )
 
@@ -168,6 +171,7 @@ class FutureTaskWorker:
         ).update(
             status=FutureTask.FUTURE_TASK_STATUS_INTERRUPTED,
             result=LOST_TASK_RESULT,
+            finished_at=utils.database_now(),
         )
         if count:
             logger.warning(
@@ -190,13 +194,23 @@ class FutureTaskWorker:
             self.runtime_state[0] = task_pk
             self.runtime_state[1] = max_runtime or 0
 
+    @staticmethod
+    def _execute(task):
+        if task.backend:
+            # Enqueued via `django.tasks` (Django 6.0+ only, so imported lazily).
+            from django_future_tasks.backends import execute_django_task
+
+            task.result = execute_django_task(task)
+        else:
+            future_task_signal.send(sender=intern(task.type), instance=task)
+
     def process_task(self, task):
         self.current_task_pk = task.pk
         self._report_running_task(task.pk, task.max_runtime)
         try:
             start_time = timeit.default_timer()
             try:
-                future_task_signal.send(sender=intern(task.type), instance=task)
+                self._execute(task)
             finally:
                 # Before saving the result: once the supervisor sees the task as finished, it
                 # must not kill the process anymore.
@@ -209,6 +223,7 @@ class FutureTaskWorker:
                 "exception": "An exception of type {} occurred.".format(
                     type(exc).__name__,
                 ),
+                "exception_class": exception_class_path(type(exc)),
                 "args": self._convert_exception_args(exc.args),
                 "traceback": traceback.format_exception(
                     *sys.exc_info(),
@@ -218,7 +233,13 @@ class FutureTaskWorker:
             }
             logger.exception(exc)
         self.current_task_pk = None
+        task.finished_at = utils.database_now()
         task.save()
+
+        if task.backend:
+            from django_future_tasks.backends import send_task_finished
+
+            send_task_finished(task)
 
     def handle_tick(self):
         self.recover_lost_tasks()

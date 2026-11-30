@@ -185,6 +185,63 @@ Some notes on this pattern:
 python manage.py process_future_tasks
 ```
 
+### Django's task framework (`django.tasks`)
+
+Since Django 6.0, Django has a built-in API for defining and enqueuing tasks, but no backend which stores and
+processes them in the background. django-future-tasks provides one: tasks enqueued with it are stored as future
+tasks and processed by `process_future_tasks`, with all features described here (queues, maximal runtime, running on
+multiple servers).
+
+```python
+# settings.py
+TASKS = {
+    "default": {
+        "BACKEND": "django_future_tasks.backends.FutureTaskBackend",
+        # Queues tasks may be enqueued on, process them with `process_future_tasks --queues=...`.
+        "QUEUES": ["default", "emails"],
+    },
+}
+```
+
+```python
+# myapp/tasks.py
+from django.core.mail import send_mail
+from django.tasks import task
+
+
+@task(queue_name="emails", max_runtime=60)  # `max_runtime` in `@task` requires Django 6.1+
+def send_welcome_email(user_pk):
+    ...
+    return {"sent": send_mail(...)}
+```
+
+```python
+result = send_welcome_email.enqueue(user.pk)
+# Or with options for this call:
+result = send_welcome_email.using(run_after=timezone.now() + timedelta(hours=1), priority=10).enqueue(user.pk)
+
+# Later, e.g. in another request:
+result = send_welcome_email.get_result(result_id)
+result.status  # READY, RUNNING, SUCCESSFUL or FAILED
+```
+
+The backend supports deferring (`run_after`), priorities (due tasks with a higher priority are processed first),
+async tasks, `takes_context` and retrieving results. In addition to the options of Django, `max_runtime` (in seconds)
+can be set with `.using(max_runtime=...)`, and on Django 6.1+ also with `@task(max_runtime=...)`.
+
+How it maps to future tasks:
+
+* A task is stored with its module path as `type`, its arguments in `data` and the backend alias in `backend`.
+  `TaskResult.id` is the primary key of the future task. As the future task is created in the current database
+  transaction, it is only processed once the transaction is committed.
+* `open`, `in_progress` and `done` map to `READY`, `RUNNING` and `SUCCESSFUL`. `error`, `timeout` and `interrupted`
+  map to `FAILED`, with `django_future_tasks.exceptions.TaskTimeout`, `TaskInterrupted` or `TaskLost` as exception
+  class if the task did not raise an exception itself.
+* Tasks are executed at most once, so a result has at most one attempt.
+* The `task_enqueued`, `task_started` and `task_finished` signals of `django.tasks` are sent.
+
+Tasks handled by `future_task_signal` receivers keep working unchanged, both kinds can be used side by side.
+
 ### Queues
 
 Every `FutureTask` (and `PeriodicFutureTask`) belongs to a named queue, given by its `queue` field. If no queue is
