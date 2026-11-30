@@ -1,7 +1,7 @@
 import croniter
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, router
 from django.db.models import JSONField, Q
 from django.utils import timezone
@@ -77,6 +77,27 @@ class FutureTask(models.Model):
             "In seconds. The task is killed when it runs longer. Empty for no limit.",
         ),
     )
+    priority = models.IntegerField(
+        _("Priority"),
+        default=0,
+        validators=[MinValueValidator(-100), MaxValueValidator(100)],
+        help_text=_(
+            "Due tasks with a higher priority are processed first (-100 to 100)",
+        ),
+    )
+    backend = models.CharField(
+        _("Task backend"),
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=_(
+            "Alias of the Django task backend that enqueued the task, empty for tasks "
+            "handled by `future_task_signal` receivers",
+        ),
+    )
+    enqueued_at = models.DateTimeField(_("Enqueued at"), blank=True, null=True)
+    started_at = models.DateTimeField(_("Started at"), blank=True, null=True)
+    finished_at = models.DateTimeField(_("Finished at"), blank=True, null=True)
     worker = models.CharField(
         _("Worker"),
         max_length=255,

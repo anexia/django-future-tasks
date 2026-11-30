@@ -45,9 +45,12 @@ def run_worker(queue, tick, runtime_state=None):
 
 
 def _timeout_result(max_runtime):
+    from django_future_tasks.exceptions import TaskTimeout, exception_class_path
+
     return {
         "exception": f"The task exceeded its maximal runtime of {max_runtime} seconds "
         f"and has been killed.",
+        "exception_class": exception_class_path(TaskTimeout),
         "args": [],
         "traceback": [],
     }
@@ -147,6 +150,7 @@ class WorkerSupervisor:
 
     @staticmethod
     def _mark_timed_out(task_pk, max_runtime, runtime):
+        from django_future_tasks import utils
         from django_future_tasks.models import FutureTask
 
         try:
@@ -157,6 +161,7 @@ class WorkerSupervisor:
                 status=FutureTask.FUTURE_TASK_STATUS_TIMEOUT,
                 execution_time=runtime,
                 result=_timeout_result(max_runtime),
+                finished_at=utils.database_now(),
             )
         except Exception:
             logger.exception(f"Marking task {task_pk} as timed out failed")

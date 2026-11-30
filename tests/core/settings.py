@@ -147,3 +147,11 @@ ROOT_URLCONF = "core.urls"
 STATIC_ROOT = os.path.join(BASE_DIR, "static")
 
 TEST_RUNNER = "core.runner.FutureTasksTestRunner"
+
+# django.tasks (Django 6.0+) processed by django-future-tasks.
+TASKS = {
+    "default": {
+        "BACKEND": "django_future_tasks.backends.FutureTaskBackend",
+        "QUEUES": ["default", "queue1"],
+    },
+}
