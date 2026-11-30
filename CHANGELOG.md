@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0]
+
 ### Added
 
 - Named queues: `FutureTask` and `PeriodicFutureTask` have a new `queue` field (default: `"default"`).
@@ -40,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Support for Django 4.2, 5.0 and 5.1 (end of life).
 - Support for Python 3.9.
+
+## [1.3.1]
+
+### Fixed
+
+- infinite loop in populate_periodic_future_tasks on IntegrityError
 
 ## [1.3.0]
 
@@ -93,7 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial setup.
 
-[Unreleased]: https://github.com/anexia/django-future-tasks/compare/1.3.0...HEAD
+[Unreleased]: https://github.com/anexia/django-future-tasks/compare/1.4.0...HEAD
+[1.4.0]: https://github.com/anexia/django-future-tasks/releases/tag/1.4.0
+[1.3.1]: https://github.com/anexia/django-future-tasks/releases/tag/1.3.1
 [1.3.0]: https://github.com/anexia/django-future-tasks/releases/tag/1.3.0
 [1.2.1]: https://github.com/anexia/django-future-tasks/releases/tag/1.2.1
 [1.2.0]: https://github.com/anexia/django-future-tasks/releases/tag/1.2.0
