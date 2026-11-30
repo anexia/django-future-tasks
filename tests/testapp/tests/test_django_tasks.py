@@ -1,6 +1,7 @@
 from datetime import timedelta
 from unittest import mock, skipUnless
 
+import django
 import time_machine
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
@@ -87,9 +88,14 @@ class TestEnqueue(TestCase):
         self.assertEqual(result.task.queue_name, "queue1")
         self.assertEqual(result.task.max_runtime, 60)
 
-    def test_max_runtime_from_decorator(self):
+    def test_max_runtime_from_using(self):
         result = tasks.sleep.enqueue(0)
         self.assertEqual(FutureTask.objects.get(pk=result.id).max_runtime, 1)
+
+    @skipUnless(django.VERSION >= (6, 1), "@task options require Django 6.1+")
+    def test_max_runtime_from_decorator(self):
+        result = tasks.sleep_decorated.enqueue(0)
+        self.assertEqual(FutureTask.objects.get(pk=result.id).max_runtime, 2)
 
     def test_invalid_tasks(self):
         with self.assertRaisesMessage(InvalidTask, "Queue 'unknown' is not valid"):

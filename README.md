@@ -209,7 +209,7 @@ from django.core.mail import send_mail
 from django.tasks import task
 
 
-@task(queue_name="emails", max_runtime=60)
+@task(queue_name="emails", max_runtime=60)  # `max_runtime` in `@task` requires Django 6.1+
 def send_welcome_email(user_pk):
     ...
     return {"sent": send_mail(...)}
@@ -227,7 +227,7 @@ result.status  # READY, RUNNING, SUCCESSFUL or FAILED
 
 The backend supports deferring (`run_after`), priorities (due tasks with a higher priority are processed first),
 async tasks, `takes_context` and retrieving results. In addition to the options of Django, `max_runtime` (in seconds)
-can be set on `@task` and `.using()`.
+can be set with `.using(max_runtime=...)`, and on Django 6.1+ also with `@task(max_runtime=...)`.
 
 How it maps to future tasks:
 

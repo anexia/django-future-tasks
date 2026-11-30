@@ -3,6 +3,7 @@
 import os
 import time
 
+import django
 from django.tasks import task
 
 
@@ -35,9 +36,20 @@ def pid():
     return os.getpid()
 
 
-@task(max_runtime=1)
+@task
 def sleep(seconds):
     time.sleep(seconds)
+
+
+# `.using(max_runtime=...)` works with all Django versions supporting `django.tasks`.
+sleep = sleep.using(max_runtime=1)
+
+
+if django.VERSION >= (6, 1):
+    # Additional options in the `@task` decorator require Django 6.1+.
+    @task(max_runtime=2)
+    def sleep_decorated(seconds):
+        time.sleep(seconds)
 
 
 @task
