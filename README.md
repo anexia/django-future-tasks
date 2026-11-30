@@ -49,6 +49,137 @@ def my_function(sender, instance, **kwargs):
     # do something
 ```
 
+### Structuring tasks as classes
+
+In larger projects it helps to bundle everything belonging to a task type in one class: how the task is scheduled,
+how it is rebuilt from the stored data and what it does. A base class connects every task class to the signal
+automatically, so a task cannot be written without being wired up.
+
+Define the task types as `TextChoices` in a module that does not import any models, so `settings.py` can import it:
+
+```python
+# myapp/task_types.py
+from django.db.models import TextChoices
+from django.utils.translation import gettext_lazy as _
+
+
+class FutureTaskType(TextChoices):
+    SEND_WELCOME_EMAIL = "SEND_WELCOME_EMAIL", _("Send welcome email")
+```
+
+```python
+# settings.py
+from myapp.task_types import FutureTaskType
+
+FUTURE_TASK_TYPES = FutureTaskType.choices
+```
+
+The base class:
+
+```python
+# myapp/tasks.py
+from abc import ABC, abstractmethod
+from sys import intern
+
+from django_future_tasks.handlers import future_task_signal
+from django_future_tasks.models import FutureTask
+
+from myapp.task_types import FutureTaskType
+
+
+class Task(ABC):
+    future_task_type: FutureTaskType
+
+    def __init_subclass__(cls, **kwargs):
+        """Connect every task class that declares a task type to the signal."""
+        super().__init_subclass__(**kwargs)
+        future_task_type = getattr(cls, "future_task_type", None)
+        if future_task_type is None:
+            return
+        # `intern`: the signal matches senders by identity, and the worker sends the type it read from
+        # the database. `weak=False`: the connection lives as long as the process.
+        future_task_signal.connect(
+            cls._receive,
+            sender=intern(future_task_type.value),
+            weak=False,
+        )
+
+    @classmethod
+    def _receive(cls, sender, instance, **kwargs):
+        result = cls.from_future_task(instance).process()
+        if result is not None:
+            # Saved by the worker together with the task's status.
+            instance.result = result
+
+    @abstractmethod
+    def spawn(self) -> FutureTask:
+        """Store the task as a future task for a worker to pick up."""
+
+    @classmethod
+    @abstractmethod
+    def from_future_task(cls, instance: FutureTask) -> "Task":
+        """Rebuild the task from the data `spawn` stored on the future task."""
+
+    @abstractmethod
+    def process(self) -> dict | None:
+        """Do the work. A returned (JSON serializable) value is stored as the task's result."""
+```
+
+A concrete task:
+
+```python
+# myapp/tasks.py (continued)
+from django.contrib.auth import get_user_model
+from django.core.mail import send_mail
+from django.utils import timezone
+
+
+class SendWelcomeEmail(Task):
+    future_task_type = FutureTaskType.SEND_WELCOME_EMAIL
+
+    def __init__(self, user):
+        self.user = user
+
+    def spawn(self) -> FutureTask:
+        eta = timezone.now()
+        return FutureTask.objects.create(
+            task_id=f"Send welcome email to user {self.user.pk} at {eta.isoformat()}",
+            eta=eta,
+            data={"user_pk": self.user.pk},
+            type=self.future_task_type,
+        )
+
+    @classmethod
+    def from_future_task(cls, instance: FutureTask) -> "SendWelcomeEmail":
+        return cls(get_user_model().objects.get(pk=instance.data["user_pk"]))
+
+    def process(self) -> dict:
+        sent = send_mail(
+            subject="Welcome!",
+            message=f"Hello {self.user.get_username()}, welcome on board.",
+            from_email=None,
+            recipient_list=[self.user.email],
+        )
+        return {"sent": sent}
+```
+
+Schedule it anywhere in the business logic:
+
+```python
+SendWelcomeEmail(user).spawn()
+```
+
+Some notes on this pattern:
+
+* The module containing the task classes must be imported on startup, e.g. in your app config's `ready()`.
+  A class that is never imported is never connected, and its tasks are silently marked as done without doing
+  anything.
+* Store only identifiers (e.g. primary keys) in `data` and load the objects in `from_future_task`, so the task
+  works with the current state when it runs. If loading or processing fails, the exception is recorded on the
+  task, which gets the status `error`.
+* `task_id` must be unique. `spawn` can also set the other fields of a future task, like `eta`, `queue` or
+  `max_runtime`.
+
 **Command for starting the future task processing**
 ```bash
 python manage.py process_future_tasks
