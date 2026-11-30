@@ -1,6 +1,7 @@
 import croniter
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models, router
 from django.db.models import JSONField, Q
 from django.utils import timezone
@@ -20,6 +21,7 @@ class FutureTask(models.Model):
     FUTURE_TASK_STATUS_INTERRUPTED = "interrupted"
     FUTURE_TASK_STATUS_DONE = "done"
     FUTURE_TASK_STATUS_ERROR = "error"
+    FUTURE_TASK_STATUS_TIMEOUT = "timeout"
 
     FUTURE_TASK_STATUS = (
         (FUTURE_TASK_STATUS_OPEN, _("Status open")),
@@ -27,6 +29,7 @@ class FutureTask(models.Model):
         (FUTURE_TASK_STATUS_INTERRUPTED, _("Status interrupted")),
         (FUTURE_TASK_STATUS_DONE, _("Status done")),
         (FUTURE_TASK_STATUS_ERROR, _("Status error")),
+        (FUTURE_TASK_STATUS_TIMEOUT, _("Status timeout")),
     )
 
     task_id = models.CharField(_("task ID"), max_length=255, unique=True)
@@ -65,7 +68,15 @@ class FutureTask(models.Model):
         null=True,
     )
     execution_time = models.FloatField(blank=True, null=True, help_text="in seconds")
-
+    max_runtime = models.PositiveIntegerField(
+        _("Maximal runtime"),
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=_(
+            "In seconds. The task is killed when it runs longer. Empty for no limit.",
+        ),
+    )
     worker = models.CharField(
         _("Worker"),
         max_length=255,
@@ -110,6 +121,15 @@ class PeriodicFutureTask(models.Model):
         null=True,
     )
     cron_string = FutureTaskCronField()
+    max_runtime = models.PositiveIntegerField(
+        _("Maximal runtime"),
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=_(
+            "Maximal runtime (in seconds) of the created tasks. Empty for no limit.",
+        ),
+    )
     queue = models.CharField(
         _("Queue"),
         max_length=QUEUE_MAX_LENGTH,

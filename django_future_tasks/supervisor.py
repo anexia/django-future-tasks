@@ -24,7 +24,7 @@ def _multiprocessing_context():
     return multiprocessing.get_context("spawn")
 
 
-def run_worker(queue, tick):
+def run_worker(queue, tick, runtime_state=None):
     """Entry point of a worker sub-process."""
     from django.apps import apps
 
@@ -37,11 +37,20 @@ def run_worker(queue, tick):
 
     db.connections.close_all()
 
-    worker = FutureTaskWorker(queue=queue, tick=tick)
+    worker = FutureTaskWorker(queue=queue, tick=tick, runtime_state=runtime_state)
     worker.install_signal_handlers()
     logger.info(f"Worker for queue '{queue}' started")
     worker.run()
     logger.info(f"Worker for queue '{queue}' stopped")
+
+
+def _timeout_result(max_runtime):
+    return {
+        "exception": f"The task exceeded its maximal runtime of {max_runtime} seconds "
+        f"and has been killed.",
+        "args": [],
+        "traceback": [],
+    }
 
 
 class WorkerProcess:
@@ -50,10 +59,18 @@ class WorkerProcess:
         self.process = None
         # Monotonic timestamp, after which a crashed worker gets restarted.
         self.restart_at = None
+        # Shared with the worker process: [task pk, maximal runtime in seconds].
+        self.runtime_state = None
+        # The running task as observed by the supervisor, and since when (monotonic).
+        self.task_pk = None
+        self.task_started_at = None
 
 
 class WorkerSupervisor:
-    """Starts a worker sub-process per queue and restarts it after a crash."""
+    """
+    Starts a worker sub-process per queue, restarts it after a crash and kills it when its
+    task exceeds the maximal runtime.
+    """
 
     def __init__(self, queues, tick=1):
         self.tick = tick
@@ -69,9 +86,11 @@ class WorkerSupervisor:
         # connection is inherited.
         db.connections.close_all()
 
+        worker.runtime_state = self._context.Array("q", 2)
+        worker.task_pk = worker.task_started_at = None
         worker.process = self._context.Process(
             target=run_worker,
-            args=(worker.queue, self.tick),
+            args=(worker.queue, self.tick, worker.runtime_state),
             name=f"future-tasks-worker-{worker.queue}",
         )
         worker.process.start()
@@ -79,6 +98,70 @@ class WorkerSupervisor:
         logger.info(
             f"Started worker process {worker.process.pid} for queue '{worker.queue}'",
         )
+
+    def _kill_if_runtime_exceeded(self, worker, now):
+        """
+        Kill the worker process if its task exceeds the maximal runtime and return whether it
+        has been killed.
+
+        The runtime is measured from when the supervisor first sees the task (at most one tick
+        after it started), so a task is never killed too early.
+        """
+        if worker.process is None or worker.runtime_state is None:
+            return False
+
+        # The worker reports the end of a task with this lock held, so it cannot continue with
+        # the next task while it is being killed. The timeout prevents blocking forever on a
+        # lock held by a worker process that died in the meantime.
+        lock = worker.runtime_state.get_lock()
+        if not lock.acquire(timeout=1):
+            return False
+        try:
+            task_pk = worker.runtime_state[0] or None
+            max_runtime = worker.runtime_state[1] or None
+            if task_pk != worker.task_pk:
+                worker.task_pk = task_pk
+                worker.task_started_at = now
+                return False
+            if task_pk is None or max_runtime is None:
+                return False
+            runtime = now - worker.task_started_at
+            if runtime < max_runtime:
+                return False
+
+            worker.process.kill()
+            worker.process.join()
+        finally:
+            lock.release()
+
+        logger.error(
+            f"Task {task_pk} on queue '{worker.queue}' exceeded its maximal runtime of "
+            f"{max_runtime} seconds, killed worker process {worker.process.pid}",
+        )
+        self._mark_timed_out(task_pk, max_runtime, runtime)
+        worker.process.close()
+        worker.process = None
+        worker.runtime_state = None
+        worker.task_pk = worker.task_started_at = None
+        return True
+
+    @staticmethod
+    def _mark_timed_out(task_pk, max_runtime, runtime):
+        from django_future_tasks.models import FutureTask
+
+        try:
+            FutureTask.objects.filter(
+                pk=task_pk,
+                status=FutureTask.FUTURE_TASK_STATUS_IN_PROGRESS,
+            ).update(
+                status=FutureTask.FUTURE_TASK_STATUS_TIMEOUT,
+                execution_time=runtime,
+                result=_timeout_result(max_runtime),
+            )
+        except Exception:
+            logger.exception(f"Marking task {task_pk} as timed out failed")
+        finally:
+            db.connections.close_all()
 
     def check_workers(self):
         now = time.monotonic()
@@ -93,6 +176,10 @@ class WorkerSupervisor:
                 worker.process.close()
                 worker.process = None
                 worker.restart_at = now + WORKER_RESTART_COOLDOWN
+
+            if self._kill_if_runtime_exceeded(worker, now):
+                # Not a crash, so restart the worker right away.
+                self._start(worker)
 
             if (
                 worker.process is None
@@ -112,11 +199,24 @@ class WorkerSupervisor:
                 worker.process.terminate()
             except ProcessLookupError:
                 pass
-        for worker in alive:
-            worker.process.join()
-            logger.info(
-                f"Worker process {worker.process.pid} for queue '{worker.queue}' stopped",
-            )
+
+        # The workers finish their running task first, which must still respect its maximal
+        # runtime.
+        while alive:
+            now = time.monotonic()
+            for worker in list(alive):
+                if self._kill_if_runtime_exceeded(worker, now):
+                    alive.remove(worker)
+                    continue
+                worker.process.join(timeout=0)
+                if not worker.process.is_alive():
+                    logger.info(
+                        f"Worker process {worker.process.pid} for queue '{worker.queue}' "
+                        f"stopped",
+                    )
+                    alive.remove(worker)
+            if alive:
+                time.sleep(min(self.tick, 0.1))
 
     def run(self):
         for worker in self.workers.values():

@@ -81,6 +81,24 @@ a long-running task only blocks the tasks of its own queue. Within a queue, task
 another, ordered by their ETA. If a worker process crashes, it is restarted after a cool-down time of 10 seconds.
 On `SIGINT` (CTRL+C) or `SIGTERM`, the workers are stopped and the command exits.
 
+### Maximal runtime
+
+A task can be limited to a maximal runtime in seconds with its `max_runtime` field (`None`, the default, means no
+limit). Periodic future tasks pass their `max_runtime` on to the tasks they create.
+
+```python
+FutureTask.objects.create(
+    task_id="my-report",
+    eta=timezone.now(),
+    type=settings.FUTURE_TASK_TYPE_ONE,
+    max_runtime=600,  # 10 minutes
+)
+```
+
+If a task runs longer, `process_future_tasks` kills its worker process (`SIGKILL`, within about a second after the
+limit), sets the task's status to `timeout` and immediately starts a new worker for the queue. The task is not
+executed again. The limit is enforced by the worker sub-processes only, so it does not apply with `--onetimerun`.
+
 ### Running on multiple servers
 
 `process_future_tasks` can run on several servers at the same time, also for the same queues. Every task is executed
