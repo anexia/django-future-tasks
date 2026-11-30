@@ -17,9 +17,16 @@ class FutureTaskAdminForm(forms.ModelForm):
 
 @admin.register(FutureTask)
 class FutureTaskAdmin(admin.ModelAdmin):
-    list_display = ["task_id", "eta", "type", "status", "periodic_parent_task"]
-    readonly_fields = ["periodic_parent_task"]
-    list_filter = ["type", "status", "periodic_parent_task"]
+    list_display = [
+        "task_id",
+        "eta",
+        "type",
+        "queue",
+        "status",
+        "periodic_parent_task",
+    ]
+    readonly_fields = ["periodic_parent_task", "worker", "heartbeat"]
+    list_filter = ["type", "queue", "status", "periodic_parent_task"]
     form = FutureTaskAdminForm
 
 
@@ -47,8 +54,9 @@ class PeriodicFutureTaskAdmin(admin.ModelAdmin):
         "cron_string",
         "is_active",
         "type",
+        "queue",
         "next_planned_execution",
     ]
     list_editable = ["cron_string", "is_active"]
-    list_filter = ["type", "is_active"]
+    list_filter = ["type", "queue", "is_active"]
     form = PeriodicFutureTaskAdminForm

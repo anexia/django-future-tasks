@@ -6,8 +6,8 @@ from croniter import croniter_range
 from django import db
 from django.core.management.base import BaseCommand
 from django.db import IntegrityError
-from django.utils import timezone
 
+from django_future_tasks import utils
 from django_future_tasks.models import FutureTask, PeriodicFutureTask
 
 logger = logging.getLogger("populate_periodic_future_tasks")
@@ -32,7 +32,7 @@ class Command(BaseCommand):
         return FutureTask.objects.filter(periodic_parent_task_id=p_task.pk).count()
 
     def update_last_task_creation(self):
-        now = timezone.now()
+        now = utils.database_now_value()
         for p_task in self.periodic_tasks_for_processing():
             p_task.last_task_creation = now
             p_task.save()
@@ -42,7 +42,7 @@ class Command(BaseCommand):
         return [str(arg) for arg in args]
 
     def handle_tick(self):
-        now = timezone.now()
+        now = utils.database_now_value()
         periodic_task_list = self.periodic_tasks_for_processing()
         logger.debug(
             f"Got {len(periodic_task_list)} periodic tasks for processing",
@@ -69,6 +69,7 @@ class Command(BaseCommand):
                         eta=dt,
                         data=p_task.data,
                         type=p_task.type,
+                        queue=p_task.queue,
                         status=FutureTask.FUTURE_TASK_STATUS_OPEN,
                         periodic_parent_task_id=p_task.pk,
                     )

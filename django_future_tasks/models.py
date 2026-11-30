@@ -1,15 +1,17 @@
-import datetime
-
 import croniter
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, router
 from django.db.models import JSONField, Q
 from django.utils import timezone
 from django.utils.dateformat import format
 from django.utils.translation import gettext_lazy as _
 
 from .fields import FutureTaskCronField
+from . import utils
+
+DEFAULT_QUEUE = "default"
+QUEUE_MAX_LENGTH = 255
 
 
 class FutureTask(models.Model):
@@ -49,6 +51,13 @@ class FutureTask(models.Model):
         choices=FUTURE_TASK_STATUS,
         default=FUTURE_TASK_STATUS_OPEN,
     )
+    queue = models.CharField(
+        _("Queue"),
+        max_length=QUEUE_MAX_LENGTH,
+        default=DEFAULT_QUEUE,
+        db_index=True,
+        help_text=_("Name of the queue the task is processed on"),
+    )
     # Result of the task execution
     result = JSONField(
         _("Result"),
@@ -56,6 +65,22 @@ class FutureTask(models.Model):
         null=True,
     )
     execution_time = models.FloatField(blank=True, null=True, help_text="in seconds")
+
+    worker = models.CharField(
+        _("Worker"),
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=_("The worker (host:pid) that claimed the task for processing"),
+    )
+    heartbeat = models.DateTimeField(
+        _("Heartbeat"),
+        blank=True,
+        null=True,
+        help_text=_(
+            "Last sign of life of the worker processing the task (database time)",
+        ),
+    )
 
     periodic_parent_task = models.ForeignKey(
         "PeriodicFutureTask",
@@ -66,6 +91,8 @@ class FutureTask(models.Model):
 
 
 class PeriodicFutureTask(models.Model):
+    __original_is_active = None
+
     periodic_task_id = models.CharField(
         _("periodic task ID"),
         max_length=255,
@@ -83,6 +110,13 @@ class PeriodicFutureTask(models.Model):
         null=True,
     )
     cron_string = FutureTaskCronField()
+    queue = models.CharField(
+        _("Queue"),
+        max_length=QUEUE_MAX_LENGTH,
+        default=DEFAULT_QUEUE,
+        db_index=True,
+        help_text=_("Name of the queue the created tasks are processed on"),
+    )
     is_active = models.BooleanField(_("Active"), default=True)
     max_number_of_executions = models.IntegerField(
         _("Maximal number of executions"),
@@ -90,11 +124,10 @@ class PeriodicFutureTask(models.Model):
         blank=True,
     )
     end_time = models.DateTimeField(_("Executions until"), null=True, blank=True)
-    __original_is_active = None
     last_task_creation = models.DateTimeField(
         _("Last single task creation"),
         help_text=_("The last time corresponding single tasks where created."),
-        auto_now_add=True,
+        editable=False,
     )
 
     def next_planned_execution(self):
@@ -133,8 +166,12 @@ class PeriodicFutureTask(models.Model):
         using=None,
         update_fields=None,
     ):
-        if self.is_active and not self.__original_is_active:
-            self.last_task_creation = datetime.datetime.now()
+        if (self._state.adding and self.last_task_creation is None) or (
+            self.is_active and not self.__original_is_active
+        ):
+            self.last_task_creation = utils.database_now_value(
+                using=using or router.db_for_write(type(self), instance=self),
+            )
 
         self.clean()
         super().save()

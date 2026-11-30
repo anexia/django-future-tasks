@@ -18,7 +18,7 @@ class WaitForTaskStatusTimeout(Exception):
     pass
 
 
-def _wait_for_task_status(task, status, tick_seconds=0.1, timeout_seconds=3):
+def _wait_for_task_status(task, status, tick_seconds=0.1, timeout_seconds=10):
     start_time = default_timer()
     while task.status != status:
         if default_timer() - start_time >= timeout_seconds:
@@ -30,7 +30,11 @@ def _wait_for_task_status(task, status, tick_seconds=0.1, timeout_seconds=3):
 
 
 class TestProcessFutureTasks(ProcessTasksCommandMixin, TransactionTestCase):
-    @time_machine.travel("2024-01-01 00:00 +0000", tick=False)
+    """
+    The tasks are processed by separate processes, which are not affected by
+    time_machine. Therefore, these tests work with the real time.
+    """
+
     def test_process_future_tasks_eta_now(self):
         start_time = default_timer()
         task = FutureTask.objects.create(
@@ -45,22 +49,24 @@ class TestProcessFutureTasks(ProcessTasksCommandMixin, TransactionTestCase):
         self.assertGreater(task.execution_time, 0.0)
         self.assertLess(task.execution_time, end_time - start_time)
 
-    @time_machine.travel("2024-01-01 00:00 +0000", tick=False)
     def test_process_future_tasks_eta_future(self):
         task = FutureTask.objects.create(
             task_id="task",
-            eta=timezone.now() + timedelta(microseconds=1),
+            eta=timezone.now() + timedelta(hours=1),
             type=settings.FUTURE_TASK_TYPE_TWO,
         )
         self.assertEqual(task.status, FutureTask.FUTURE_TASK_STATUS_OPEN)
         try:
-            _wait_for_task_status(task, FutureTask.FUTURE_TASK_STATUS_DONE)
+            _wait_for_task_status(
+                task,
+                FutureTask.FUTURE_TASK_STATUS_DONE,
+                timeout_seconds=3,
+            )
         except WaitForTaskStatusTimeout:
             pass
         task.refresh_from_db()
         self.assertEqual(task.status, FutureTask.FUTURE_TASK_STATUS_OPEN)
 
-    @time_machine.travel("2024-01-01 00:00 +0000", tick=False)
     def test_process_future_tasks_error(self):
         task = FutureTask.objects.create(
             task_id="task",
@@ -72,7 +78,6 @@ class TestProcessFutureTasks(ProcessTasksCommandMixin, TransactionTestCase):
         _wait_for_task_status(task, FutureTask.FUTURE_TASK_STATUS_ERROR)
         self.assertEqual(task.result["args"], ["task error"])
 
-    @time_machine.travel("2024-01-01 00:00 +0000", tick=True)
     def test_process_future_tasks_eta_ordering(self):
         _now = timezone.now()
         task_late = FutureTask.objects.create(
@@ -93,7 +98,6 @@ class TestProcessFutureTasks(ProcessTasksCommandMixin, TransactionTestCase):
 
 
 class TestProcessFutureTasksInterruption(ProcessTasksCommandMixin, TransactionTestCase):
-    @time_machine.travel("2024-01-01 00:00 +0000", tick=False)
     def test_future_task_process_interruption(self):
         task = FutureTask.objects.create(
             task_id="task",
@@ -102,10 +106,10 @@ class TestProcessFutureTasksInterruption(ProcessTasksCommandMixin, TransactionTe
         )
         self.assertEqual(task.status, FutureTask.FUTURE_TASK_STATUS_OPEN)
         _wait_for_task_status(task, FutureTask.FUTURE_TASK_STATUS_IN_PROGRESS)
-        pid = os.getpid()
-        os.kill(pid, signal.SIGINT)
-        task.refresh_from_db()
-        self.assertEqual(task.status, FutureTask.FUTURE_TASK_STATUS_INTERRUPTED)
+        # Like pressing CTRL+C: the command forwards the termination to its worker process,
+        # which marks the running task as interrupted.
+        os.kill(self.process.pid, signal.SIGINT)
+        _wait_for_task_status(task, FutureTask.FUTURE_TASK_STATUS_INTERRUPTED)
 
 
 class TestFutureTasksOnetimeRun(TestCase):
