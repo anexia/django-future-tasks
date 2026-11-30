@@ -73,10 +73,13 @@ class FutureTaskWorker:
     is executed at most once.
     """
 
-    def __init__(self, queue, tick=1):
+    def __init__(self, queue, tick=1, runtime_state=None):
         self.queue = queue
         self.tick = tick
         self.current_task_pk = None
+        # Shared with the supervisor, which enforces the maximal runtime of the running task:
+        # [task pk, maximal runtime in seconds], 0 meaning none.
+        self.runtime_state = runtime_state
         self.worker_id = f"{socket.gethostname()}:{os.getpid()}"
 
         # The worker will run as long as the `_running` attribute is set to `True`. To safely
@@ -175,11 +178,29 @@ class FutureTaskWorker:
     def _convert_exception_args(args):
         return [str(arg) for arg in args]
 
+    def _report_running_task(self, task_pk=0, max_runtime=0):
+        if self.runtime_state is None:
+            if max_runtime:
+                logger.warning(
+                    f"The maximal runtime of task {task_pk} is not enforced, as it is not "
+                    f"processed by a worker sub-process (e.g. due to --onetimerun)",
+                )
+            return
+        with self.runtime_state.get_lock():
+            self.runtime_state[0] = task_pk
+            self.runtime_state[1] = max_runtime or 0
+
     def process_task(self, task):
         self.current_task_pk = task.pk
+        self._report_running_task(task.pk, task.max_runtime)
         try:
             start_time = timeit.default_timer()
-            future_task_signal.send(sender=intern(task.type), instance=task)
+            try:
+                future_task_signal.send(sender=intern(task.type), instance=task)
+            finally:
+                # Before saving the result: once the supervisor sees the task as finished, it
+                # must not kill the process anymore.
+                self._report_running_task()
             task.execution_time = timeit.default_timer() - start_time
             task.status = FutureTask.FUTURE_TASK_STATUS_DONE
         except Exception as exc:

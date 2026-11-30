@@ -70,6 +70,7 @@ class Command(BaseCommand):
                         data=p_task.data,
                         type=p_task.type,
                         queue=p_task.queue,
+                        max_runtime=p_task.max_runtime,
                         status=FutureTask.FUTURE_TASK_STATUS_OPEN,
                         periodic_parent_task_id=p_task.pk,
                     )

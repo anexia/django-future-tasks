@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SELECT ... FOR UPDATE SKIP LOCKED` where supported), so every task is executed at most once.
 - Heartbeat for running tasks (new `worker` and `heartbeat` fields on `FutureTask`): tasks of crashed workers are
   marked as interrupted after 60 seconds without heartbeat.
+- Maximal runtime per task (`max_runtime`, in seconds, also on `PeriodicFutureTask`): tasks exceeding it are
+  killed and get the new status `timeout`.
 - Support for Django 5.2, 6.0 and 6.1.
 - Support for Python 3.14 and 3.15.
 
