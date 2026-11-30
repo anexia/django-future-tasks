@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Support for Django 5.2, 6.0 and 6.1.
+- Support for Python 3.14 and 3.15.
+
+### Changed
+
+- Explicit `AppConfig` with `default_auto_field = "django.db.models.AutoField"`, so no new migration is
+  generated with Django 6.0's `BigAutoField` default.
+- Use `CheckConstraint(condition=...)` instead of the removed `check=` argument.
+
+### Removed
+
+- Support for Django 4.2, 5.0 and 5.1 (end of life).
+- Support for Python 3.9.
+
 ## [1.3.0]
 
 ### Added

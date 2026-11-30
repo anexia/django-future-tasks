@@ -33,3 +33,18 @@ and patterns in the existing code-base.
 ### Contribution guidelines
  - Your code should follow PEP 8 -- Style Guide for Python Code
  - Your changes should be covered by unit-tests
+
+### Running the tests locally
+Create a virtual environment, install the development dependencies and run the
+test project located in `tests/`:
+
+```sh
+python -m venv .venv  # or: uv venv --python 3.14 .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+cd tests
+PYTHONPATH=.. python manage.py test
+```
+
+Run the linters with `pre-commit run --all-files`.

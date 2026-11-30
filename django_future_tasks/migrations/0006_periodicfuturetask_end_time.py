@@ -21,7 +21,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="periodicfuturetask",
             constraint=models.CheckConstraint(
-                check=models.Q(
+                condition=models.Q(
                     ("end_time__isnull", True),
                     ("max_number_of_executions__isnull", True),
                     _connector="OR",
