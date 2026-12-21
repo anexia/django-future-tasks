@@ -264,10 +264,27 @@ queues:
 python manage.py process_future_tasks --queues=default,emails,reports
 ```
 
-`process_future_tasks` starts a separate worker sub-process (with its own database connection) for every queue, so
-a long-running task only blocks the tasks of its own queue. Within a queue, tasks are still processed one after
-another, ordered by their ETA. If a worker process crashes, it is restarted after a cool-down time of 10 seconds.
+`process_future_tasks` starts a separate worker sub-process (with its own database connections) for every queue, so
+a long-running task only blocks the tasks of its own queue. By default, the tasks of a queue are processed one after
+another, ordered by their priority and ETA. If a worker process crashes, it is restarted after a cool-down time of 10 seconds.
 On `SIGINT` (CTRL+C) or `SIGTERM`, the workers are stopped and the command exits.
+
+### Processing tasks of a queue in parallel
+
+Use `--workers` to start several worker sub-processes per queue, so several tasks of the same queue are processed at
+the same time:
+
+```bash
+python manage.py process_future_tasks --queues=default,emails --workers=4  # 4 workers for each of the 2 queues
+```
+
+* Every task is still executed at most once, see [Running on multiple servers](#running-on-multiple-servers).
+* Tasks are **started** in the order of their priority and ETA, but a later task may finish before an earlier one. If
+  a task must not start before another one has finished, put them on a queue processed by a single worker.
+* The number of workers applies to every queue of the command. To use different numbers, run the command several
+  times, e.g. once with `--queues=default --workers=4` and once with `--queues=reports`.
+* Every worker uses its own process and up to two database connections (one for the tasks, one for the heartbeat).
+* `--workers` has no effect with `--onetimerun`.
 
 ### Maximal runtime
 
@@ -307,6 +324,10 @@ All servers must use the same database, which therefore cannot be SQLite.
 ```bash
 python manage.py populate_periodic_future_tasks
 ```
+
+Run this command only **once**, even if `process_future_tasks` runs with several workers or on several servers: when it
+starts, it resets the creation time of all active periodic tasks to the current time, so starting a second instance
+can make the first one skip tasks that are due.
 
 ## Django Compatibility Matrix
 

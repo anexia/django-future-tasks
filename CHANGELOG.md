@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `process_future_tasks --workers=N` starts N worker sub-processes per queue (default: 1), so tasks of the same queue
+  can be processed in parallel.
+
 ## [1.4.0]
 
 ### Added

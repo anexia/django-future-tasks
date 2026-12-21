@@ -180,6 +180,72 @@ class TestProcessMultipleQueues(ProcessTasksCommandMixin, TransactionTestCase):
         )
 
 
+class TestWorkersOption(SimpleTestCase):
+    def test_workers_must_be_positive(self):
+        for workers in (0, -1):
+            with self.subTest(workers=workers), self.assertRaises(CommandError):
+                call_command("process_future_tasks", workers=workers, onetimerun=True)
+
+    def test_supervisor_has_one_worker_per_queue_by_default(self):
+        workers = supervisor.WorkerSupervisor(queues=["default", "queue1"]).workers
+        self.assertEqual([worker.queue for worker in workers], ["default", "queue1"])
+
+    def test_supervisor_has_given_number_of_workers_per_queue(self):
+        workers = supervisor.WorkerSupervisor(
+            queues=["default", "queue1"],
+            workers_per_queue=2,
+        ).workers
+        self.assertEqual(
+            [worker.queue for worker in workers],
+            ["default", "default", "queue1", "queue1"],
+        )
+
+
+class TestSeveralWorkersPerQueue(ProcessTasksCommandMixin, TransactionTestCase):
+    command_args = ["--workers=2"]
+
+    def test_tasks_of_a_queue_are_processed_in_parallel(self):
+        # Both sleep for 10 seconds.
+        tasks = [
+            _create_task(f"long task {i}", type=settings.FUTURE_TASK_TYPE_INTERRUPTION)
+            for i in range(2)
+        ]
+        for task in tasks:
+            _wait_for_task_status(task, FutureTask.FUTURE_TASK_STATUS_IN_PROGRESS)
+
+        # Still running, so the second task did not wait for the first one.
+        for task in tasks:
+            task.refresh_from_db()
+            self.assertEqual(task.status, FutureTask.FUTURE_TASK_STATUS_IN_PROGRESS)
+        self.assertNotEqual(tasks[0].worker, tasks[1].worker)
+
+        # Do not leave busy workers behind for the next test.
+        for task in tasks:
+            _wait_for_task_status(
+                task,
+                FutureTask.FUTURE_TASK_STATUS_DONE,
+                timeout_seconds=15,
+            )
+
+    def test_exceeded_max_runtime_does_not_affect_other_worker(self):
+        # Both sleep for 10 seconds.
+        limited_task = _create_task(
+            "limited task",
+            type=settings.FUTURE_TASK_TYPE_INTERRUPTION,
+            max_runtime=2,
+        )
+        unlimited_task = _create_task(
+            "unlimited task",
+            type=settings.FUTURE_TASK_TYPE_INTERRUPTION,
+        )
+        _wait_for_task_status(limited_task, FutureTask.FUTURE_TASK_STATUS_TIMEOUT)
+        _wait_for_task_status(
+            unlimited_task,
+            FutureTask.FUTURE_TASK_STATUS_DONE,
+            timeout_seconds=15,
+        )
+
+
 class TestWorkerRestart(ProcessTasksCommandMixin, TransactionTestCase):
     command_args = ["--queues=default,queue1"]
 

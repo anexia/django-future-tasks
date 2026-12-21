@@ -141,6 +141,18 @@ class TestClaimTask(TestCase):
         self.assertIsNone(worker_1.claim_next_task())
 
     @time_machine.travel(NOW, tick=False)
+    def test_task_stays_claimed_when_handler_saves_the_instance(self):
+        """Receivers get the claimed instance and may save it, which must not reopen it."""
+        _create_task("task")
+        task = FutureTaskWorker(queue="default").claim_next_task()
+
+        task.save()
+
+        task.refresh_from_db()
+        self.assertEqual(task.status, FutureTask.FUTURE_TASK_STATUS_IN_PROGRESS)
+        self.assertIsNone(FutureTaskWorker(queue="default").claim_next_task())
+
+    @time_machine.travel(NOW, tick=False)
     def test_claim_in_eta_order(self):
         task_late = _create_task("task late", eta=timezone.now() - timedelta(seconds=1))
         task_early = _create_task(
