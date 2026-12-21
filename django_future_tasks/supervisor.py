@@ -1,5 +1,5 @@
 """
-Runs one worker sub-process per queue and restarts crashed workers.
+Runs one or several worker sub-processes per queue and restarts crashed workers.
 
 This module must not import any models on module level: with the `spawn` start method, the
 worker sub-process imports it (to find `run_worker`) before Django has been set up.
@@ -71,13 +71,15 @@ class WorkerProcess:
 
 class WorkerSupervisor:
     """
-    Starts a worker sub-process per queue, restarts it after a crash and kills it when its
-    task exceeds the maximal runtime.
+    Starts the worker sub-processes of every queue, restarts them after a crash and kills them
+    when their task exceeds the maximal runtime.
     """
 
-    def __init__(self, queues, tick=1):
+    def __init__(self, queues, tick=1, workers_per_queue=1):
         self.tick = tick
-        self.workers = {queue: WorkerProcess(queue) for queue in queues}
+        self.workers = [
+            WorkerProcess(queue) for queue in queues for _ in range(workers_per_queue)
+        ]
         self._context = _multiprocessing_context()
         self._running = True
 
@@ -170,7 +172,7 @@ class WorkerSupervisor:
 
     def check_workers(self):
         now = time.monotonic()
-        for worker in self.workers.values():
+        for worker in self.workers:
             if worker.process is not None and not worker.process.is_alive():
                 worker.process.join()
                 logger.error(
@@ -196,7 +198,7 @@ class WorkerSupervisor:
     def _shutdown(self):
         alive = [
             worker
-            for worker in self.workers.values()
+            for worker in self.workers
             if worker.process is not None and worker.process.is_alive()
         ]
         for worker in alive:
@@ -224,7 +226,7 @@ class WorkerSupervisor:
                 time.sleep(min(self.tick, 0.1))
 
     def run(self):
-        for worker in self.workers.values():
+        for worker in self.workers:
             self._start(worker)
 
         try:

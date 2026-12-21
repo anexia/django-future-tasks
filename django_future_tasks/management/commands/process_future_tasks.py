@@ -31,7 +31,7 @@ def parse_queues(value):
 class Command(BaseCommand):
     help = (
         "Process future tasks from database. Every queue is processed in its own "
-        "worker sub-process, which gets restarted if it crashes."
+        "worker sub-process(es), which get restarted if they crash."
     )
 
     def add_arguments(self, parser):
@@ -47,6 +47,13 @@ class Command(BaseCommand):
             default=DEFAULT_QUEUE,
             help=f"Comma separated list of queues to process (default: '{DEFAULT_QUEUE}')",
         )
+        parser.add_argument(
+            "--workers",
+            type=int,
+            default=1,
+            help="Number of worker sub-processes per queue, i.e. how many tasks of a queue are "
+            "processed in parallel (default: 1, ignored with --onetimerun)",
+        )
 
     def _handle_termination(self, *args, **kwargs):
         self._running = False
@@ -57,6 +64,9 @@ class Command(BaseCommand):
         self.tick = 1
         self.one_time_run = options["onetimerun"]
         self.queues = parse_queues(options["queues"])
+        self.workers_per_queue = options["workers"]
+        if self.workers_per_queue < 1:
+            raise CommandError("The number of workers must be at least 1.")
 
     def handle(self, *args, **options):
         # Load given options.
@@ -67,11 +77,18 @@ class Command(BaseCommand):
                 FutureTaskWorker(queue=queue, tick=self.tick).run(one_time_run=True)
             return
 
-        self.supervisor = WorkerSupervisor(queues=self.queues, tick=self.tick)
+        self.supervisor = WorkerSupervisor(
+            queues=self.queues,
+            tick=self.tick,
+            workers_per_queue=self.workers_per_queue,
+        )
         if not self._running:
             # Terminated before the supervisor has been created.
             return
-        logger.info(f"Processing future tasks on queues: {', '.join(self.queues)}")
+        logger.info(
+            f"Processing future tasks on queues: {', '.join(self.queues)} "
+            f"({self.workers_per_queue} worker(s) per queue)",
+        )
         self.supervisor.run()
 
     def __init__(self, *args, **kwargs):
